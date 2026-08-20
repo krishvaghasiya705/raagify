@@ -27,22 +27,29 @@ const execAsync = promisify(exec);
 
 async function getDirectStreamUrl(videoUrl) {
   await rateLimiter.waitIfNeeded();
-  const clients = ["android", "mweb", "ios"];
-  for (const client of clients) {
+  const cookiePath = getCookieFilePath();
+  const clients = ["android_vr", "ios", "mweb", "android"];
+  const methods = [
+    ...clients.map(c => ({ name: `client ${c}`, options: { extractorArgs: `youtube:player_client=${c}` } })),
+    ...(cookiePath ? [{ name: `cookie file`, options: { cookies: cookiePath } }] : []),
+    { name: "default", options: {} }
+  ];
+
+  for (const method of methods) {
     try {
-      console.log(`Getting direct stream URL via yt-dlp-exec (${client})...`);
+      console.log(`Getting direct stream URL via yt-dlp-exec (${method.name})...`);
       const streamUrl = await ytdlExec(videoUrl, {
         getUrl: true,
-        extractorArgs: `youtube:player_client=${client}`,
         noWarnings: true,
         noPlaylist: true,
+        ...method.options,
       });
       if (streamUrl && streamUrl.trim().startsWith("http")) {
-        console.log(`✅ Got direct stream URL via yt-dlp-exec (${client})`);
+        console.log(`✅ Got direct stream URL via yt-dlp-exec (${method.name})`);
         return streamUrl.trim().split("\n")[0];
       }
     } catch (error) {
-      console.error(`yt-dlp-exec (${client}) getDirectStreamUrl failed:`, error.message);
+      console.error(`yt-dlp-exec (${method.name}) getDirectStreamUrl failed:`, error.message);
     }
   }
   throw new Error("All streaming methods failed");
@@ -73,10 +80,10 @@ async function tryYtDlpStdoutStream(guildId, song) {
   await rateLimiter.waitIfNeeded();
 
   const cookiePath = getCookieFilePath();
-  const clients = ["android", "mweb", "ios"];
+  const clients = ["android_vr", "ios", "mweb", "android"];
   const methods = [
-    ...(cookiePath ? [{ name: `cookie file (${path.basename(cookiePath)})`, options: { cookies: cookiePath } }] : []),
     ...clients.map(c => ({ name: `client ${c}`, options: { extractorArgs: `youtube:player_client=${c}` } })),
+    ...(cookiePath ? [{ name: `cookie file (${path.basename(cookiePath)})`, options: { cookies: cookiePath } }] : []),
     { name: "default options", options: {} }
   ];
 
