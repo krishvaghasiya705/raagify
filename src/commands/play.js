@@ -27,19 +27,23 @@ const execAsync = promisify(exec);
 
 async function getDirectStreamUrl(videoUrl) {
   await rateLimiter.waitIfNeeded();
-  try {
-    console.log("Getting direct stream URL via yt-dlp-exec...");
-    const streamUrl = await ytdlExec(videoUrl, {
-      getUrl: true,
-      noWarnings: true,
-      noPlaylist: true,
-    });
-    if (streamUrl && streamUrl.trim().startsWith("http")) {
-      console.log("✅ Got direct stream URL via yt-dlp-exec");
-      return streamUrl.trim().split("\n")[0];
+  const clients = ["android", "mweb", "ios"];
+  for (const client of clients) {
+    try {
+      console.log(`Getting direct stream URL via yt-dlp-exec (${client})...`);
+      const streamUrl = await ytdlExec(videoUrl, {
+        getUrl: true,
+        extractorArgs: `youtube:player_client=${client}`,
+        noWarnings: true,
+        noPlaylist: true,
+      });
+      if (streamUrl && streamUrl.trim().startsWith("http")) {
+        console.log(`✅ Got direct stream URL via yt-dlp-exec (${client})`);
+        return streamUrl.trim().split("\n")[0];
+      }
+    } catch (error) {
+      console.error(`yt-dlp-exec (${client}) getDirectStreamUrl failed:`, error.message);
     }
-  } catch (error) {
-    console.error("yt-dlp-exec getDirectStreamUrl failed:", error.message);
   }
   throw new Error("All streaming methods failed");
 }
@@ -67,82 +71,106 @@ async function tryYtDlpStdoutStream(guildId, song) {
   if (!videoUrl) throw new Error("No valid URL or video ID");
 
   await rateLimiter.waitIfNeeded();
-  console.log("🔄 Trying yt-dlp-exec stdout stream for:", song.title);
 
-  const child = ytdlExec.exec(videoUrl, {
-    output: "-",
-    noWarnings: true,
-    noPlaylist: true,
-  }, {
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
+  const clients = ["android", "mweb", "ios"];
+  let lastErr = null;
 
-  const stdout = child.stdout;
-  if (!stdout) throw new Error("No stdout stream returned from yt-dlp-exec");
+  for (const client of clients) {
+    try {
+      console.log(`🔄 Trying yt-dlp-exec stdout stream (${client}) for:`, song.title);
 
-  child.stderr?.on("data", (chunk) => {
-    const msg = chunk.toString().trim();
-    if (msg && !msg.includes("WARNING")) console.error("[yt-dlp]", msg);
-  });
+      const child = ytdlExec.exec(videoUrl, {
+        output: "-",
+        extractorArgs: `youtube:player_client=${client}`,
+        noWarnings: true,
+        noPlaylist: true,
+      }, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
 
-  await new Promise((resolve, reject) => {
-    let resolved = false;
-    const timeout = setTimeout(() => {
-      if (resolved) return;
-      resolved = true;
-      try { child.kill(); } catch (_) {}
-      reject(new Error("yt-dlp stdout stream timeout"));
-    }, 15000);
+      const stdout = child.stdout;
+      if (!stdout) throw new Error("No stdout stream returned from yt-dlp-exec");
 
-    stdout.once("readable", () => {
-      if (resolved) return;
-      resolved = true;
-      clearTimeout(timeout);
-      resolve();
-    });
+      child.stderr?.on("data", (chunk) => {
+        const msg = chunk.toString().trim();
+        if (msg && !msg.includes("WARNING")) console.error("[yt-dlp]", msg);
+      });
 
-    child.once("error", (err) => {
-      if (resolved) return;
-      resolved = true;
-      clearTimeout(timeout);
-      reject(err);
-    });
-  });
+      await new Promise((resolve, reject) => {
+        let resolved = false;
+        const timeout = setTimeout(() => {
+          if (resolved) return;
+          resolved = true;
+          try { child.kill(); } catch (_) {}
+          reject(new Error("yt-dlp stdout stream timeout"));
+        }, 15000);
 
-  serverQueue._ytdlpProcess = child;
-  serverQueue.fallbackInProgress = true;
-  const resource = createAudioResource(stdout, {
-    inputType: StreamType.Arbitrary,
-    inlineVolume: true,
-  });
+        stdout.once("readable", () => {
+          if (resolved) return;
+          resolved = true;
+          clearTimeout(timeout);
+          resolve();
+        });
 
-  serverQueue.player.removeAllListeners();
-  let songStartTime = Date.now();
+        child.once("error", (err) => {
+          if (resolved) return;
+          resolved = true;
+          clearTimeout(timeout);
+          reject(err);
+        });
 
-  serverQueue.player.on(AudioPlayerStatus.Idle, () => {
-    if (serverQueue._ytdlpProcess === child) {
-      try { child.kill(); } catch (_) {}
-      serverQueue._ytdlpProcess = null;
+        child.once("close", (code) => {
+          if (code !== 0 && code !== null && !resolved) {
+            resolved = true;
+            clearTimeout(timeout);
+            try { child.kill(); } catch (_) {}
+            reject(new Error(`yt-dlp exit ${code}`));
+          }
+        });
+      });
+
+      serverQueue._ytdlpProcess = child;
+      serverQueue.fallbackInProgress = true;
+      const resource = createAudioResource(stdout, {
+        inputType: StreamType.Arbitrary,
+        inlineVolume: true,
+      });
+
+      serverQueue.player.removeAllListeners();
+      let songStartTime = Date.now();
+
+      serverQueue.player.on(AudioPlayerStatus.Idle, () => {
+        if (serverQueue._ytdlpProcess === child) {
+          try { child.kill(); } catch (_) {}
+          serverQueue._ytdlpProcess = null;
+        }
+        console.log(`Song played for ${Date.now() - songStartTime}ms`);
+        serverQueue.fallbackInProgress = false;
+        playNext(guildId);
+      });
+
+      serverQueue.player.on("error", (err) => {
+        console.error("Player error:", err);
+        try { child.kill(); } catch (_) {}
+        serverQueue.fallbackInProgress = false;
+        playNext(guildId);
+      });
+
+      serverQueue.player.on(AudioPlayerStatus.Playing, () => {
+        console.log(`🎵 Now playing (yt-dlp stdout ${client})`);
+        serverQueue.fallbackInProgress = false;
+      });
+
+      serverQueue.player.play(resource);
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.error(`yt-dlp-exec (${client}) failed:`, err.message);
     }
-    console.log(`Song played for ${Date.now() - songStartTime}ms`);
-    serverQueue.fallbackInProgress = false;
-    playNext(guildId);
-  });
+  }
 
-  serverQueue.player.on("error", (err) => {
-    console.error("Player error:", err);
-    try { child.kill(); } catch (_) {}
-    serverQueue.fallbackInProgress = false;
-    playNext(guildId);
-  });
-
-  serverQueue.player.on(AudioPlayerStatus.Playing, () => {
-    console.log("🎵 Now playing (yt-dlp stdout)");
-    serverQueue.fallbackInProgress = false;
-  });
-
-  serverQueue.player.play(resource);
+  throw lastErr || new Error("All yt-dlp-exec stdout stream attempts failed");
 }
 
 async function searchWithYtDlp(query) {
