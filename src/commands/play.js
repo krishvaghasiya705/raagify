@@ -31,13 +31,12 @@ async function getDirectStreamUrl(videoUrl) {
     console.log("Getting direct stream URL via yt-dlp-exec...");
     const streamUrl = await ytdlExec(videoUrl, {
       getUrl: true,
-      format: "bestaudio",
       noWarnings: true,
       noPlaylist: true,
     });
     if (streamUrl && streamUrl.trim().startsWith("http")) {
       console.log("✅ Got direct stream URL via yt-dlp-exec");
-      return streamUrl.trim();
+      return streamUrl.trim().split("\n")[0];
     }
   } catch (error) {
     console.error("yt-dlp-exec getDirectStreamUrl failed:", error.message);
@@ -71,7 +70,6 @@ async function tryYtDlpStdoutStream(guildId, song) {
   console.log("🔄 Trying yt-dlp-exec stdout stream for:", song.title);
 
   const child = ytdlExec.exec(videoUrl, {
-    format: "bestaudio",
     output: "-",
     noWarnings: true,
     noPlaylist: true,
