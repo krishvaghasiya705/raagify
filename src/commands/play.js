@@ -662,6 +662,59 @@ async function tryPlayDlFallback(guildId, song) {
   await tryDirectYtDlpStream(guildId, song);
 }
 
+async function trySoundCloudFallback(guildId, song) {
+  const serverQueue = queue.get(guildId);
+  if (!serverQueue) throw new Error("No server queue");
+
+  console.log("🔄 Trying SoundCloud fallback stream for:", song.title);
+  try {
+    const clientId = await play.getFreeClientID();
+    if (clientId) {
+      await play.setToken({ soundcloud: { client_id: clientId } });
+    }
+  } catch (_) {}
+
+  const searchResults = await play.search(song.title, {
+    source: { soundcloud: "tracks" },
+    limit: 1,
+  });
+
+  if (!searchResults || searchResults.length === 0) {
+    throw new Error("No SoundCloud track found");
+  }
+
+  const track = searchResults[0];
+  console.log("✅ Found SoundCloud fallback track:", track.title || song.title, track.url);
+
+  const streamInfo = await play.stream(track.url);
+  const resource = createAudioResource(streamInfo.stream, {
+    inputType: streamInfo.type,
+    inlineVolume: true,
+  });
+
+  serverQueue.player.removeAllListeners();
+  let songStartTime = Date.now();
+
+  serverQueue.player.on(AudioPlayerStatus.Idle, () => {
+    console.log(`Song played for ${Date.now() - songStartTime}ms (SoundCloud fallback)`);
+    serverQueue.fallbackInProgress = false;
+    playNext(guildId);
+  });
+
+  serverQueue.player.on("error", (err) => {
+    console.error("SoundCloud Player error:", err);
+    serverQueue.fallbackInProgress = false;
+    playNext(guildId);
+  });
+
+  serverQueue.player.on(AudioPlayerStatus.Playing, () => {
+    console.log("🎵 Now playing (SoundCloud fallback)");
+    serverQueue.fallbackInProgress = false;
+  });
+
+  serverQueue.player.play(resource);
+}
+
 async function playNext(guildId) {
   try {
     const serverQueue = queue.get(guildId);
@@ -755,7 +808,7 @@ async function playNext(guildId) {
 
       console.log("Creating stream for:", videoUrl);
 
-      // Try play-dl first, then yt-dlp direct stream as fallback
+      // Try play-dl first, then yt-dlp stdout, then SoundCloud fallback, then yt-dlp direct stream
       let played = false;
       try {
         console.log('🔄 Using play-dl streaming method...');
@@ -767,12 +820,18 @@ async function playNext(guildId) {
           await tryYtDlpStdoutStream(guildId, song);
           played = true;
         } catch (stdoutErr) {
-          console.error('yt-dlp stdout failed, trying direct URL...', stdoutErr.message);
+          console.error('yt-dlp stdout failed, trying SoundCloud fallback...', stdoutErr.message);
           try {
-            await tryDirectYtDlpStream(guildId, song);
+            await trySoundCloudFallback(guildId, song);
             played = true;
-          } catch (urlErr) {
-            console.error('yt-dlp direct URL also failed:', urlErr.message);
+          } catch (scErr) {
+            console.error('SoundCloud fallback failed, trying direct URL...', scErr.message);
+            try {
+              await tryDirectYtDlpStream(guildId, song);
+              played = true;
+            } catch (urlErr) {
+              console.error('yt-dlp direct URL also failed:', urlErr.message);
+            }
           }
         }
       }
