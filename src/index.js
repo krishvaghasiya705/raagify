@@ -11,6 +11,26 @@ import { disconnect } from "./commands/disconnect.js";
 import { seek } from "./player/controls.js";
 import { loop } from "./commands/loop.js";
 import { handleMusicPanelInteraction } from "./player/musicPanel.js";
+import { existsSync } from "fs";
+import { execSync } from "child_process";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectRoot = path.join(__dirname, "..");
+
+// Ensure yt-dlp binary is downloaded on cloud hosts if install scripts were blocked
+try {
+  const binPath = path.join(projectRoot, "node_modules", "yt-dlp-exec", "bin", "yt-dlp");
+  const winBinPath = path.join(projectRoot, "node_modules", "yt-dlp-exec", "bin", "yt-dlp.exe");
+  if (!existsSync(binPath) && !existsSync(winBinPath)) {
+    console.log("⚡ Downloading yt-dlp binary for cloud host...");
+    execSync("node node_modules/yt-dlp-exec/scripts/postinstall.js", { stdio: "inherit" });
+  }
+} catch (e) {
+  console.log("yt-dlp check:", e.message);
+}
 
 
 const client = new Client({
