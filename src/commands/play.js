@@ -25,12 +25,15 @@ const projectRoot = path.join(__dirname, "..", "..");
 
 const execAsync = promisify(exec);
 
+const defaultUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+
 async function getDirectStreamUrl(videoUrl) {
   await rateLimiter.waitIfNeeded();
   const cookiePath = getCookieFilePath();
   const clients = ["android_vr", "ios", "mweb", "android"];
   const methods = [
-    ...clients.map(c => ({ name: `client ${c}`, options: { extractorArgs: `youtube:player_client=${c}` } })),
+    { name: "chrome user-agent", options: { userAgent: defaultUserAgent } },
+    ...clients.map(c => ({ name: `client ${c}`, options: { userAgent: defaultUserAgent, extractorArgs: `youtube:player_client=${c}` } })),
     ...(cookiePath ? [{ name: `cookie file`, options: { cookies: cookiePath } }] : []),
     { name: "default", options: {} }
   ];
@@ -82,7 +85,8 @@ async function tryYtDlpStdoutStream(guildId, song) {
   const cookiePath = getCookieFilePath();
   const clients = ["android_vr", "ios", "mweb", "android"];
   const methods = [
-    ...clients.map(c => ({ name: `client ${c}`, options: { extractorArgs: `youtube:player_client=${c}` } })),
+    { name: "chrome user-agent", options: { userAgent: defaultUserAgent } },
+    ...clients.map(c => ({ name: `client ${c}`, options: { userAgent: defaultUserAgent, extractorArgs: `youtube:player_client=${c}` } })),
     ...(cookiePath ? [{ name: `cookie file (${path.basename(cookiePath)})`, options: { cookies: cookiePath } }] : []),
     { name: "default options", options: {} }
   ];
