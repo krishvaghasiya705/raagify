@@ -670,7 +670,17 @@ async function trySoundCloudFallback(guildId, song) {
   const serverQueue = queue.get(guildId);
   if (!serverQueue) throw new Error("No server queue");
 
-  console.log("🔄 Trying SoundCloud fallback stream for:", song.title);
+  // Clean title for SoundCloud search (removes | ft. feat (remix) etc.)
+  const cleanTitle = song.title
+    .split('|')[0]
+    .split('-')[0]
+    .replace(/ft\..*/i, '')
+    .replace(/feat\..*/i, '')
+    .replace(/\(.*?\)/g, '')
+    .replace(/\[.*?\]/g, '')
+    .trim() || song.title;
+
+  console.log(`🔄 Trying SoundCloud fallback stream for: "${song.title}" (query: "${cleanTitle}")`);
   try {
     const clientId = await play.getFreeClientID();
     if (clientId) {
@@ -678,17 +688,25 @@ async function trySoundCloudFallback(guildId, song) {
     }
   } catch (_) {}
 
-  const searchResults = await play.search(song.title, {
-    source: { soundcloud: "tracks" },
-    limit: 1,
-  });
+  const queries = [cleanTitle, song.title];
+  let searchResults = [];
+
+  for (const q of queries) {
+    try {
+      searchResults = await play.search(q, {
+        source: { soundcloud: "tracks" },
+        limit: 1,
+      });
+      if (searchResults && searchResults.length > 0) break;
+    } catch (_) {}
+  }
 
   if (!searchResults || searchResults.length === 0) {
     throw new Error("No SoundCloud track found");
   }
 
   const track = searchResults[0];
-  console.log("✅ Found SoundCloud fallback track:", track.title || song.title, track.url);
+  console.log("✅ Found SoundCloud fallback track:", track.title || cleanTitle, track.url);
 
   const streamInfo = await play.stream(track.url);
   const resource = createAudioResource(streamInfo.stream, {
